@@ -8,6 +8,8 @@
 
 'use strict';
 
+const {runInNewContext} = require('node:vm');
+
 const moduleNameMapper = {
   '\\.css$': '<rootDir>/__mocks__/ManuallyMocked',
   '^[./a-zA-Z0-9$_-]+.png$': 'RelativeImageStub',
@@ -372,6 +374,66 @@ describe('isolateModules', () => {
     runtime.isolateModules(() => {
       expect(true).toBe(true);
     });
+  });
+
+  it('throws if the callback returns a Promise', async () => {
+    const runtime = await createRuntime(__filename, {
+      moduleNameMapper,
+    });
+    expect(() => runtime.isolateModules(async () => {})).toThrow(
+      'Returning a Promise from the callback of "isolateModules" is not supported. Use "await jest.isolateModulesAsync()" instead.',
+    );
+
+    // The isolation has ended, so another block can start.
+    expect(() => runtime.isolateModules(() => {})).not.toThrow();
+  });
+
+  it('does not leave the Promise of the callback unhandled', async () => {
+    const runtime = await createRuntime(__filename, {
+      moduleNameMapper,
+    });
+    const promise = Promise.reject(new Error('Error from isolated module'));
+    expect(() => runtime.isolateModules(() => promise)).toThrow(
+      'Returning a Promise from the callback of "isolateModules"',
+    );
+    // Jest fails this test if Node reports an unhandled rejection.
+    await new Promise(resolve => {
+      setImmediate(resolve);
+    });
+  });
+
+  it('throws for a Promise of the test environment', async () => {
+    const runtime = await createRuntime(__filename, {
+      moduleNameMapper,
+    });
+    const promise = runInNewContext('Promise.resolve()');
+    expect(promise).not.toBeInstanceOf(Promise);
+    expect(() => runtime.isolateModules(() => promise)).toThrow(
+      'Returning a Promise from the callback of "isolateModules"',
+    );
+  });
+
+  it('does not call the `then` method of a returned object', async () => {
+    const runtime = await createRuntime(__filename, {
+      moduleNameMapper,
+    });
+    const then = jest.fn();
+    // eslint-disable-next-line unicorn/no-thenable
+    const query = {then};
+    expect(() => runtime.isolateModules(() => query)).not.toThrow();
+    await Promise.resolve();
+    expect(then).not.toHaveBeenCalled();
+  });
+
+  it('allows the callback to return a value', async () => {
+    const runtime = await createRuntime(__filename, {
+      moduleNameMapper,
+    });
+    expect(() =>
+      runtime.isolateModules(() =>
+        runtime.requireModuleOrMock(runtime.__mockRootPath, 'ModuleWithState'),
+      ),
+    ).not.toThrow();
   });
 
   it('cannot nest isolateModules blocks', async () => {

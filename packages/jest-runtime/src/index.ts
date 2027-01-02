@@ -8,6 +8,7 @@
 import {createHash} from 'node:crypto';
 import nativeModule from 'node:module';
 import * as path from 'node:path';
+import {types} from 'node:util';
 import slash from 'slash';
 import type {JestEnvironment} from '@jest/environment';
 import {EXTENSION as SnapshotExtension} from '@jest/snapshot-utils';
@@ -698,11 +699,21 @@ export default class Runtime {
 
   isolateModules(fn: () => void): void {
     this.registries.enterIsolated('isolateModules');
+    let result: unknown;
     try {
-      fn();
+      result = fn();
     } finally {
       this.registries.exitIsolated();
     }
+    // Calling the `then` method of another object could run code, such as a query.
+    if (!types.isPromise(result)) {
+      return;
+    }
+    // The error below is the one to report, not a later rejection.
+    Promise.resolve(result).catch(() => undefined);
+    throw new Error(
+      'Returning a Promise from the callback of "isolateModules" is not supported. Use "await jest.isolateModulesAsync()" instead.',
+    );
   }
 
   async isolateModulesAsync(fn: () => Promise<void>): Promise<void> {
